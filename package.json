@@ -1,0 +1,14 @@
+{
+  "name": "giveaway-studio",
+  "version": "1.0.0",
+  "scripts": {
+    "test": "node test.mjs",
+    "start": "node local.mjs"
+  },
+  "license": "GPL-3.0-or-later",
+  "type": "commonjs",
+  "dependencies": {
+    "chessops": "^0.15.2",
+    "fairy-stockfish-nnue.wasm": "^1.1.12"
+  }
+}

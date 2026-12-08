@@ -1,0 +1,13 @@
+digraph architecture {
+ graph [rankdir=TB,bgcolor="#faf8f1",pad=.4,nodesep=.5,ranksep=.5,label="Giveaway Studio   |   Learner Lab deployment design",labelloc=t,fontsize=22,fontname="Helvetica"];
+ node [shape=box,style="rounded,filled",fillcolor="#e4eee4",fontname="Helvetica",margin=".18,.12"];
+ edge [color="#486b5b",fontname="Helvetica",fontsize=11];
+ player [label="Player's browser\nBoard, lesson progress and move history"];
+ subgraph cluster_aws {label="AWS us-east-1";style=rounded;color="#adc4af";
+ gateway [label="Amazon API Gateway\nPublic HTTPS entry · stack output URL"];
+ lambda [label="AWS Lambda · existing LabRole\nValidates moves and runs Fairy-Stockfish\nInvoked through gateway"];
+ s3 [label="Amazon S3 · private bucket\nindex.html and deployment bundles"];
+ gateway -> lambda [label="GET / or POST /state, /hint, /bot"];lambda -> s3 [label="GET / reads index.html"];s3 -> lambda [label="HTML bytes"];lambda -> gateway [label="HTML or position / analysis JSON"];}
+ player -> gateway [label="Open app or submit FEN + move history"];gateway -> player [label="Render board or candidate lines"];
+ study [label="External · Watkins opening explorer\nOptional study link",fillcolor="#f7eed7"];player -> study [style=dashed,label="Open annotated tree"];
+}
