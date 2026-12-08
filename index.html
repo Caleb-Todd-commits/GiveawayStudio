@@ -197,6 +197,27 @@
         padding: 8px 3px;
       }
     }
+    textarea {
+      width: 100%;
+      min-height: 85px;
+      font: 14px monospace;
+      padding: 8px;
+      border: 1px solid #b5c0ad;
+      border-radius: 6px;
+    }
+    #variation p,
+    #progress {
+      font-size: 14px;
+    }
+    nav {
+      flex-wrap: wrap;
+    }
+    #panel button {
+      margin: 2px;
+    }
+    .line button {
+      font-size: 14px;
+    }
   </style>
   <header>
     <strong>♞ Giveaway Studio</strong><small>Antichess training board</small>
@@ -220,6 +241,7 @@
         <hr />
         <b>Move history</b>
         <p id="history"></p>
+        <button id="savePgn">Download PGN</button>
         <details>
           <summary>Rules of giveaway</summary>
           <p>
@@ -272,6 +294,45 @@
         "Kd3 wins because a king may move into capture. Black has exactly one legal reply.",
       ],
     ];
+    const mixedWhite = lessons.length;
+    lessons.push([
+      "Opening drill · White",
+      start,
+      ["e2e3"],
+      "Play the winning opener. Black will choose one of two pawn offers.",
+      "",
+    ]);
+    const mixedBlack = lessons.length;
+    const afterE3 = "rnbqkbnr/pppppppp/8/8/8/4P3/PPPP1PPP/RNBQKBNR b - - 0 1";
+    lessons.push([
+      "Opening drill · Black",
+      afterE3,
+      ["h7h5"],
+      "Choose b5 to draw out the bishop or h5 to draw out the queen.",
+      "",
+    ]);
+    const blackQueen = lessons.length;
+    lessons.push([
+      "Black · Recapture the queen",
+      afterE3,
+      ["h7h5", "d1h5", "h8h5"],
+      "Offer the h-pawn, then find the required rook capture.",
+      "The h-file opened and the rook had to recapture.",
+    ]);
+    const blackBishop = lessons.length;
+    lessons.push([
+      "Black · Draw out the bishop",
+      afterE3,
+      ["b7b5", "f1b5"],
+      "Offer the b-pawn to force White’s bishop onto b5.",
+      "White had only one legal reply: Bxb5.",
+    ]);
+    let draft = null;
+    let missed = [];
+    let reviewGame = null,
+      activeProblem = null,
+      stopReview = false,
+      preview = null;
     let mode = 0,
       fen = start,
       moves = [],
@@ -283,11 +344,17 @@
       human = "white",
       lesson = 0,
       practiceStart = 0;
-    const names = ["Position lab", "Opening school", "Bot arena"],
+    const names = [
+        "Position lab",
+        "Opening school",
+        "Bot arena",
+        "Game review",
+      ],
       desc = [
         "Compare candidate moves and test your own continuation.",
         "Practice openings and forced-capture traps one move at a time.",
         "Choose your opponent and play a full game of giveaway.",
+        "Replay your decisions and retry missed opportunities.",
       ];
     const glyph = {
       pawn: "♟",
@@ -336,13 +403,18 @@
         practiceStart,
       };
       try {
-        localStorage.setItem(storageKey, JSON.stringify({ mode, slots }));
+        localStorage.setItem(
+          storageKey,
+          JSON.stringify({ mode, slots, missed, reviewGame, activeProblem }),
+        );
       } catch {}
     }
     async function switchBoard(i, saved = slots[i]) {
       const f = saved?.fen || (i === 1 ? lessons[lesson][1] : start);
       const history = saved?.moves || [];
       const next = await request("/state", { fen: f, moves: history });
+      preview = null;
+      draft = null;
       mode = i;
       fen = f;
       moves = [...history];
@@ -354,7 +426,9 @@
         level = saved?.level ?? level;
         practiceStart = saved?.practiceStart ?? 0;
       }
-      flipped = saved?.flipped ?? (i === 2 && human === "black");
+      flipped =
+        saved?.flipped ??
+        (i === 1 ? lesson >= mixedBlack : i === 2 && human === "black");
       panel();
       draw();
       remember();
@@ -365,8 +439,11 @@
       try {
         saved = JSON.parse(localStorage.getItem(storageKey));
       } catch {}
-      if (saved && [0, 1, 2].includes(saved.mode) && saved.slots) {
+      if (saved && [0, 1, 2, 3].includes(saved.mode) && saved.slots) {
         Object.assign(slots, saved.slots);
+        missed = saved.missed || [];
+        reviewGame = saved.reviewGame || null;
+        activeProblem = saved.activeProblem ?? null;
         try {
           await switchBoard(saved.mode);
           return;
@@ -406,7 +483,7 @@
       for (const r of ranks)
         for (const f of files) {
           const sq = f + r,
-            p = state.board[sq],
+            p = (draft || state.board)[sq],
             b = document.createElement("button");
           b.className =
             "sq " +
@@ -439,6 +516,7 @@
       $("undo").disabled =
         !moves.length ||
         mode === 1 ||
+        mode === 3 ||
         (mode === 2 &&
           moves.length <=
             practiceStart +
@@ -446,15 +524,41 @@
       if ($("current")) $("current").value = state.fen;
       if (mode === 0 && $("lines") && $("lines").dataset.fen !== state.fen)
         $("lines").replaceChildren();
+      if (draft) {
+        $("status").textContent = "Position editor";
+        $("undo").disabled = true;
+        return;
+      }
       if (mode === 0 && $("hint")) {
+        $("deep").disabled = Boolean(state.result);
         $("hint").disabled = Boolean(state.result);
         $("practice").disabled = Boolean(state.result);
       }
-      if (state.mustCapture) $("status").textContent += " · Capture required";
+      if (state.mustCapture)
+        $("status").textContent +=
+          state.legal.length === 1
+            ? " · Capture required · Only legal move"
+            : " · Capture required · " + state.legal.length + " choices";
+      if (mode === 0 && $("variation")) {
+        if (
+          preview &&
+          moves.join(" ") !==
+            preview.base.concat(preview.pv.slice(0, preview.index)).join(" ")
+        )
+          preview = null;
+        showVariation();
+      }
       if (mode === 1 && moves.length === lessons[lesson][2].length)
         $("task").textContent = lessons[lesson][4];
     }
     async function square(sq) {
+      if (draft) {
+        const [color, role] = $("brush").value.split(" ");
+        if (color === "erase") delete draft[sq];
+        else draft[sq] = { color, role };
+        draw();
+        return;
+      }
       if (
         state.result ||
         (mode === 2 && state.turn !== human) ||
@@ -490,8 +594,33 @@
       }
     }
     async function play(u) {
+      if (mode === 3) {
+        const problem = reviewGame?.problems[activeProblem];
+        if (!problem) {
+          $("msg").textContent =
+            "Load a game and select Find missed opportunities to practice.";
+          return;
+        }
+        if (problem)
+          $("msg").textContent =
+            u === problem.best.uci
+              ? "Correct. " + explanation(problem)
+              : "Try another move or reveal the engine line.";
+        selected = "";
+        draw();
+        return;
+      }
+      if (mode === 1 && moves.length === 0) {
+        if (lesson === mixedWhite && u === "e2e3")
+          lesson = Math.random() < 0.5 ? 1 : 2;
+        if (lesson === mixedBlack && ["b7b5", "h7h5"].includes(u))
+          lesson = u === "b7b5" ? blackBishop : blackQueen;
+        panel();
+      }
       const l = lessons[lesson];
       if (mode === 1 && u !== l[2][moves.length]) {
+        if (!missed.includes(lesson)) missed.push(lesson);
+        $("revisit").disabled = false;
         $("msg").textContent = "Try another move. " + l[3];
         return;
       }
@@ -515,7 +644,8 @@
       );
       if (mode === 0) {
         $("panel").innerHTML =
-          '<h2>Analyze a position</h2><label for="fen">Starting FEN</label><input id="fen" spellcheck="false"><div class="row"><button id="load">Load FEN</button><button id="fresh">Starting board</button></div><button class="primary" id="hint">Find best moves</button> <button id="practice">Play this position</button><div id="lines" aria-live="polite"></div><details><summary>Current FEN</summary><input id="current" readonly aria-label="Current FEN"></details>';
+          '<h2>Analyze a position</h2><label for="fen">Starting FEN</label><input id="fen" spellcheck="false"><div class="row"><button id="load">Load FEN</button><button id="fresh">Starting board</button><button id="edit">Set up board</button></div><button class="primary" id="hint">Find best moves</button> <button id="deep">Analyze deeper · 7s</button> <button id="practice">Play this position</button><div id="lines" aria-live="polite"></div><div id="variation"></div><details><summary>Current FEN</summary><input id="current" readonly aria-label="Current FEN"></details>';
+        $("edit").onclick = () => run(editBoard);
         $("fen").value = fen;
         $("current").onfocus = () => $("current").select();
         $("current").parentElement.ontoggle = () =>
@@ -537,13 +667,23 @@
             await reset();
             $("fen").value = start;
           });
-        $("hint").onclick = () =>
+        const searchHints = (deep) =>
           run(async () => {
             if (state.result) return;
             $("msg").textContent = "Searching three candidate lines…";
-            const a = await request("/hint");
+            const prior =
+              $("lines").dataset.fen === state.fen
+                ? $("lines").dataset.top
+                : null;
+            const a = await request("/hint", { deep });
             $("msg").textContent =
               "Scores favor the side to move when positive. # indicates a forced finish.";
+            if (deep && prior)
+              $("msg").textContent +=
+                prior === a.lines[0]?.uci
+                  ? " The top move stayed the same."
+                  : " The top move changed at the longer search.";
+            $("lines").dataset.top = a.lines[0]?.uci;
             $("lines").replaceChildren();
             $("lines").dataset.fen = state.fen;
             for (const l of a.lines) {
@@ -553,14 +693,23 @@
               const playButton = document.createElement("button");
               playButton.textContent = "Play " + l.uci;
               playButton.onclick = () => run(() => move(l.uci));
-              d.append(" ", playButton);
+              const follow = button("Explore line", () =>
+                run(async () => {
+                  preview = { base: [...moves], pv: l.pv, index: 0 };
+                  await stepVariation(1);
+                }),
+              );
+              d.append(" ", playButton, " ", follow);
               $("lines").append(d);
             }
           });
+        $("hint").onclick = () => searchHints(false);
+        $("deep").onclick = () => searchHints(true);
       }
+      if (mode === 3) reviewPanel();
       if (mode === 1) {
         $("panel").innerHTML =
-          '<h2>Guided studies</h2><label for="study">Lesson</label><select id="study"></select><p id="task"></p><button id="clue">Show next move</button> <button id="again">Restart</button><p><a href="https://antichess.onrender.com/watkins/" target="_blank" rel="noopener">Explore the Watkins opening tree ↗</a></p>';
+          '<h2>Guided studies</h2><label for="study">Lesson</label><select id="study"></select><p id="task"></p><button id="clue">Show next move</button> <button id="revisit">Retry a missed study</button> <button id="again">Restart</button><p><a href="https://antichess.onrender.com/watkins/" target="_blank" rel="noopener">Explore the Watkins opening tree ↗</a></p>';
         lessons.forEach((l) => $("study").add(new Option(l[0])));
         $("study").selectedIndex = lesson;
         $("task").textContent = lessons[lesson][3];
@@ -573,6 +722,18 @@
               moves: [],
             });
           });
+        $("revisit").disabled = !missed.length;
+        $("revisit").onclick = () =>
+          run(async () => {
+            const chosen = missed[0];
+            await switchBoard(1, {
+              lesson: chosen,
+              fen: lessons[chosen][1],
+              moves: [],
+            });
+            missed.shift();
+            $("revisit").disabled = !missed.length;
+          });
         $("clue").onclick = () =>
           ($("msg").textContent =
             lessons[lesson][2][moves.length] || lessons[lesson][4]);
@@ -584,7 +745,7 @@
       }
       if (mode === 2) {
         $("panel").innerHTML =
-          '<h2>Choose an opponent</h2><label for="level">Playing strength</label><select id="level"></select><label for="side">Your pieces</label><select id="side"><option>white</option><option>black</option></select><div class="row"><button class="primary" id="newgame">Start game</button><button id="retry">Resume game</button><button id="review">Analyze this game</button></div><p>Fairy-Stockfish plays the strongest level at full skill with a 2.3-second search per move.</p>';
+          '<h2>Choose an opponent</h2><label for="level">Playing strength</label><select id="level"></select><label for="side">Your pieces</label><select id="side"><option>white</option><option>black</option></select><div class="row"><button class="primary" id="newgame">Start game</button><button id="retry">Resume game</button><button id="review">Analyze this game</button><button id="coach">Review my decisions</button></div><p>Fairy-Stockfish plays the strongest level at full skill with a 2.3-second search per move.</p>';
         [
           "Beginner",
           "Casual",
@@ -595,6 +756,8 @@
         ].forEach((s) => $("level").add(new Option(s)));
         $("level").selectedIndex = level;
         $("side").value = human;
+        $("coach").onclick = () =>
+          run(() => openReview({ fen, moves: [...moves] }, human));
         $("review").onclick = () =>
           run(() => switchBoard(0, { fen, moves, flipped }));
         $("level").onchange = () => {
@@ -614,6 +777,340 @@
         $("retry").onclick = () => run(bot);
       }
     }
+    const pieceCodes = {
+      pawn: "p",
+      knight: "n",
+      bishop: "b",
+      rook: "r",
+      queen: "q",
+      king: "k",
+    };
+    function draftFen() {
+      const rows = [];
+      for (let r = 8; r > 0; r--) {
+        let row = "",
+          empty = 0;
+        for (const f of "abcdefgh") {
+          const piece = draft[f + r];
+          if (!piece) {
+            empty++;
+            continue;
+          }
+          if (empty) {
+            row += empty;
+            empty = 0;
+          }
+          const code = pieceCodes[piece.role];
+          row += piece.color === "white" ? code.toUpperCase() : code;
+        }
+        rows.push(row + (empty || ""));
+      }
+      return (
+        rows.join("/") +
+        " " +
+        $("editTurn").value +
+        " - " +
+        ($("ep").value.trim() || "-") +
+        " 0 1"
+      );
+    }
+    function editBoard() {
+      draft = { ...state.board };
+      preview = null;
+      selected = "";
+      $("panel").innerHTML =
+        '<h2>Set up a position</h2><label for="brush">Place on square</label><select id="brush"></select><label for="editTurn">Side to move</label><select id="editTurn"><option value="w">White</option><option value="b">Black</option></select><label for="ep">En passant target</label><input id="ep" maxlength="2" placeholder="-"><div class="row"><button id="clearDraft">Clear board</button><button id="applyDraft" class="primary">Analyze position</button><button id="cancelDraft">Cancel</button></div>';
+      $("brush").add(new Option("Erase piece", "erase"));
+      for (const color of ["white", "black"])
+        for (const role of Object.keys(pieceCodes))
+          $("brush").add(new Option(color + " " + role, color + " " + role));
+      $("brush").value = "white pawn";
+      $("editTurn").value = state.turn[0];
+      $("ep").value = state.fen.split(" ")[3];
+      $("clearDraft").onclick = () => {
+        draft = {};
+        $("ep").value = "-";
+        draw();
+      };
+      $("cancelDraft").onclick = () => {
+        draft = null;
+        panel();
+        draw();
+      };
+      $("applyDraft").onclick = () =>
+        run(async () => {
+          const f = draftFen();
+          const next = await request("/state", { fen: f, moves: [] });
+          draft = null;
+          fen = next.fen;
+          state = next;
+          moves = [];
+          panel();
+          draw();
+        });
+      draw();
+    }
+    function exportPGN() {
+      const words = [],
+        parts = fen.split(/\s+/);
+      let white = parts[1] === "w",
+        turn = Number(parts[5] || 1);
+      for (const san of state.log) {
+        if (white) words.push(turn + ".");
+        else if (!words.length) words.push(turn + "...");
+        words.push(san);
+        if (!white) turn++;
+        white = !white;
+      }
+      const result =
+        state.result === "white wins"
+          ? "1-0"
+          : state.result === "black wins"
+            ? "0-1"
+            : state.result
+              ? "1/2-1/2"
+              : "*";
+      const headers = [
+        '[Event "Giveaway Studio"]',
+        '[Variant "Antichess"]',
+        '[Result "' + result + '"]',
+      ];
+      if (fen !== start) headers.push('[SetUp "1"]', '[FEN "' + fen + '"]');
+      const url = URL.createObjectURL(
+        new Blob(
+          [headers.join("\n") + "\n\n" + [...words, result].join(" ") + "\n"],
+          { type: "application/x-chess-pgn" },
+        ),
+      );
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = "giveaway-game.pgn";
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
+
+    function button(label, action) {
+      const element = document.createElement("button");
+      element.textContent = label;
+      element.onclick = action;
+      return element;
+    }
+    async function stepVariation(index) {
+      const path = preview.base.concat(preview.pv.slice(0, index));
+      const next = await request("/state", { moves: path });
+      preview.index = index;
+      moves = path;
+      state = next;
+      selected = "";
+      draw();
+    }
+    function showVariation() {
+      const box = $("variation");
+      box.replaceChildren();
+      if (!preview) return;
+      const info = document.createElement("p");
+      info.textContent =
+        "Engine line · " +
+        preview.index +
+        " / " +
+        preview.pv.length +
+        " plies · " +
+        (state.result ||
+          state.legal.length +
+            " legal " +
+            (state.legal.length === 1 ? "move" : "moves"));
+      const back = button("Previous", () =>
+        run(() => stepVariation(preview.index - 1)),
+      );
+      const next = button("Next", () =>
+        run(() => stepVariation(preview.index + 1)),
+      );
+      back.disabled = !preview.index;
+      next.disabled =
+        Boolean(state.result) || preview.index === preview.pv.length;
+      box.append(
+        info,
+        back,
+        next,
+        button("Return to position", () =>
+          run(async () => {
+            await stepVariation(0);
+            preview = null;
+            draw();
+          }),
+        ),
+      );
+    }
+    function explanation(p) {
+      return (
+        "Engine line: " +
+        p.best.line +
+        " (" +
+        p.best.score +
+        "). Played line: " +
+        p.actual.line +
+        " (" +
+        p.actual.score +
+        ")."
+      );
+    }
+    async function openReview(game, side) {
+      const end = await request("/state", { fen: game.fen, moves: game.moves });
+      reviewGame = { ...game, log: end.log, side, problems: [], summary: "" };
+      activeProblem = null;
+      await switchBoard(3, {
+        fen: game.fen,
+        moves: game.moves,
+        flipped: side === "black",
+      });
+    }
+    async function showProblem(i) {
+      const p = reviewGame.problems[i];
+      await switchBoard(3, {
+        fen: reviewGame.fen,
+        moves: reviewGame.moves.slice(0, p.ply),
+        flipped: reviewGame.side === "black",
+      });
+      activeProblem = i;
+      reviewPanel();
+      draw();
+    }
+    async function scanReview() {
+      const game = reviewGame,
+        rootWhite = game.fen.split(/\s+/)[1] === "w";
+      const indices = game.moves
+        .map((_, i) => i)
+        .filter(
+          (i) => ((i % 2 === 0) === rootWhite) === (game.side === "white"),
+        );
+      let forced = 0,
+        unclear = 0,
+        checked = 0;
+      stopReview = false;
+      game.problems = [];
+      activeProblem = null;
+      game.summary = "";
+      reviewPanel();
+      $("stopScan").hidden = false;
+      try {
+        for (const ply of indices) {
+          if (stopReview) break;
+          $("progress").textContent =
+            "Checking decision " +
+            (checked + 1) +
+            " of " +
+            indices.length +
+            "…";
+          const result = await request("/decision", {
+            fen: game.fen,
+            moves: game.moves.slice(0, ply),
+            played: game.moves[ply],
+          });
+          checked++;
+          if (result.kind === "forced") forced++;
+          if (result.kind === "unclear") unclear++;
+          if (result.kind === "opportunity")
+            game.problems.push({ ...result, ply });
+        }
+      } finally {
+        game.problems.sort((a, b) => b.loss - a.loss);
+        game.problems = game.problems.slice(0, 3);
+        game.summary =
+          "Checked " +
+          checked +
+          " of " +
+          indices.length +
+          " decisions. " +
+          forced +
+          " forced, " +
+          unclear +
+          " unclear. " +
+          game.problems.length +
+          " to retry.";
+        reviewPanel();
+      }
+      if (game.problems.length) await showProblem(0);
+    }
+    function reviewPanel() {
+      $("panel").innerHTML =
+        '<h2>Game review</h2><label for="pgn">Import an antichess PGN</label><textarea id="pgn" placeholder="Paste a game from Lichess"></textarea><button id="importGame">Load game</button><div id="reviewBody"></div>';
+      $("importGame").onclick = () =>
+        run(async () => {
+          const g = await request("/import", { pgn: $("pgn").value });
+          await openReview(g, "white");
+        });
+      const box = $("reviewBody");
+      if (!reviewGame) return;
+      const g = reviewGame;
+      const label = document.createElement("label");
+      label.textContent = "Review side";
+      label.htmlFor = "reviewSide";
+      const side = document.createElement("select");
+      side.id = "reviewSide";
+      side.add(new Option("White", "white"));
+      side.add(new Option("Black", "black"));
+      side.value = g.side;
+      side.onchange = () => {
+        if (busy) {
+          side.value = g.side;
+          return;
+        }
+        g.side = side.value;
+        g.problems = [];
+        activeProblem = null;
+        g.summary = "";
+        reviewPanel();
+        remember();
+      };
+      const stop = button("Stop after this move", () => {
+        stopReview = true;
+      });
+      stop.id = "stopScan";
+      stop.hidden = true;
+      const progress = document.createElement("p");
+      progress.id = "progress";
+      progress.setAttribute("role", "status");
+      progress.textContent =
+        g.summary ||
+        g.moves.length + " plies loaded. Forced moves are skipped.";
+      box.append(
+        label,
+        side,
+        button("Find missed opportunities", () => run(scanReview)),
+        stop,
+        progress,
+      );
+      g.problems.forEach((p, i) =>
+        box.append(
+          button("Retry " + (i + 1) + " · " + g.log[p.ply], () =>
+            run(() => showProblem(i)),
+          ),
+        ),
+      );
+      const p = g.problems[activeProblem];
+      if (!p) return;
+      const prompt = document.createElement("p");
+      prompt.textContent =
+        "You played " + g.log[p.ply] + ". Find the stronger move on the board.";
+      box.append(
+        prompt,
+        button("Reveal continuation", () => {
+          $("msg").textContent = explanation(p);
+        }),
+        button("Explore recommendation", () =>
+          run(async () => {
+            await switchBoard(0, {
+              fen: g.fen,
+              moves: g.moves.slice(0, p.ply),
+              flipped: g.side === "black",
+            });
+            preview = { base: [...moves], pv: p.best.pv, index: 0 };
+            await stepVariation(1);
+          }),
+        ),
+      );
+    }
+
     names.forEach((n, i) => {
       let b = document.createElement("button");
       b.textContent = n;
@@ -646,6 +1143,9 @@
         draw();
         if (mode === 2) await bot();
       });
+    $("savePgn").onclick = () => {
+      if (state) exportPGN();
+    };
     run(restore);
   </script>
 </html>

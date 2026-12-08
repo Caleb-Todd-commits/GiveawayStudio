@@ -5,7 +5,7 @@ const require = createRequire(import.meta.url);
 const stockfish = require("fairy-stockfish-nnue.wasm/stockfish.js");
 let ready,
   queue = Promise.resolve();
-async function search(state, root, moves, level, analysis) {
+async function search(state, root, moves, level, analysis, options = {}) {
   if (!ready)
     ready = stockfish({
       wasmBinary: readFileSync(
@@ -17,7 +17,10 @@ async function search(state, root, moves, level, analysis) {
     let depth = -1;
     let batch = new Map();
     let complete = [];
-    const count = Math.min(analysis ? 3 : 1, state.legal.length);
+    const count = Math.min(
+      analysis ? 3 : 1,
+      options.choices?.length ?? state.legal.length,
+    );
     function listen(s) {
       const i = s.match(
         /info depth (\d+).*?multipv (\d+) score (cp|mate) (-?\d+).*? pv (.+)/,
@@ -33,6 +36,7 @@ async function search(state, root, moves, level, analysis) {
           depth,
           score: i[3] === "mate" ? "#" + i[4] : (Number(i[4]) / 100).toFixed(2),
           uci: pv[0],
+          pv: pv.slice(0, 12),
           line: notation(state.fen, pv.slice(0, 8)),
         });
         if (batch.size === count)
@@ -47,6 +51,7 @@ async function search(state, root, moves, level, analysis) {
         if (analysis && !lines.length)
           lines.push({
             uci: best,
+            pv: [best],
             line: notation(state.fen, [best]),
             depth: 0,
             score: "Unscored",
@@ -64,7 +69,9 @@ async function search(state, root, moves, level, analysis) {
       "position fen " +
         root +
         (moves.length ? " moves " + moves.join(" ") : ""),
-      "go movetime " + [50, 90, 200, 400, 850, 2300][level],
+      "go movetime " +
+        (options.ms ?? [50, 90, 200, 400, 850, 2300][level]) +
+        (options.choices ? " searchmoves " + options.choices.join(" ") : ""),
     ])
       engine.postMessage(cmd);
   });

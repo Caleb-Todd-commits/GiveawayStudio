@@ -9,7 +9,7 @@ aws s3api put-public-access-block --bucket "$bucket" --public-access-block-confi
 test -f node_modules/chessops/package.json || npm ci --omit=dev
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-zip -qr "$tmp/function.zip" handler.mjs game.mjs engine.mjs node_modules
+zip -qr "$tmp/function.zip" handler.mjs game.mjs engine.mjs review.mjs node_modules
 key="code/$(sha256sum "$tmp/function.zip" | cut -d' ' -f1).zip"
 aws s3 cp "$tmp/function.zip" "s3://$bucket/$key"
 aws s3 cp index.html "s3://$bucket/index.html"

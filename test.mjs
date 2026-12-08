@@ -53,6 +53,47 @@ assert.equal(new Set(answer.lines.map((l) => l.uci)).size, 3);
 assert.equal(new Set(answer.lines.map((l) => l.depth)).size, 1);
 for (let level = 0; level < 6; level++)
   assert(inspect({}).legal.includes((await api("/bot", { level })).best));
+
+const testFen = "8/8/8/2p5/8/8/3P4/8 w - - 0 1";
+const pgn =
+  '[Variant "Antichess"]\n[FEN "' +
+  testFen +
+  '"]\n\n1. d3 {try} (1. d4 cxd4) c4 2. dxc4 *';
+assert.deepEqual(await api("/import", { pgn }), {
+  fen: testFen,
+  moves: ["d2d3", "c5c4", "d3c4"],
+});
+assert.equal(
+  (
+    await dispatch(
+      "POST",
+      "/import",
+      JSON.stringify({ pgn: '[Variant "Atomic"]\n\n1. e4 *' }),
+    )
+  ).statusCode,
+  400,
+);
+const missed = await api("/decision", {
+  fen: testFen,
+  moves: [],
+  played: "d2d3",
+});
+assert.equal(missed.kind, "opportunity");
+assert.equal(missed.best.uci, "d2d4");
+assert.equal(
+  inspect({ fen: testFen, moves: missed.best.pv }).result,
+  "white wins",
+);
+assert.equal(
+  (
+    await api("/decision", {
+      fen: testFen,
+      moves: ["d2d3", "c5c4"],
+      played: "d3c4",
+    })
+  ).kind,
+  "forced",
+);
 console.log(
   "Rules, guided traps, three candidate lines and six bot strengths passed.",
 );

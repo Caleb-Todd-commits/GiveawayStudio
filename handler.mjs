@@ -2,6 +2,8 @@ import { start, read, inspect } from "./game.mjs";
 import { makeFen } from "chessops/fen";
 import { analyse } from "./engine.mjs";
 
+import { importGame, reviewDecision } from "./review.mjs";
+const routes = ["/state", "/hint", "/bot", "/import", "/decision"];
 class RequestError extends Error {
   constructor(status, message) {
     super(message);
@@ -9,8 +11,14 @@ class RequestError extends Error {
   }
 }
 export async function api(path, body) {
-  if (!["/state", "/hint", "/bot"].includes(path))
-    throw new RequestError(404, "Unknown route.");
+  if (!routes.includes(path)) throw new RequestError(404, "Unknown route.");
+  if (path === "/import") {
+    try {
+      return importGame(body.pgn);
+    } catch (e) {
+      throw new RequestError(400, e.message);
+    }
+  }
   let state;
   try {
     state = inspect(body);
@@ -19,6 +27,16 @@ export async function api(path, body) {
   }
   if (path === "/state") return state;
   if (state.result) throw new RequestError(409, "This game has finished.");
+  if (path === "/decision") {
+    if (!state.legal.includes(body.played))
+      throw new RequestError(400, "Illegal played move.");
+    return reviewDecision(
+      state,
+      makeFen(read(body.fen || start).toSetup()),
+      body.moves || [],
+      body.played,
+    );
+  }
   const level = path === "/hint" ? 5 : body.level;
   if (!Number.isInteger(level) || level < 0 || level > 5)
     throw new RequestError(400, "Choose a valid bot level.");
@@ -32,6 +50,7 @@ export async function api(path, body) {
     body.moves || [],
     level,
     path === "/hint",
+    path === "/hint" && body.deep === true ? { ms: 7000 } : {},
   );
 }
 async function readPage() {
@@ -54,8 +73,7 @@ export async function dispatch(method, path, rawBody, page = readPage) {
         headers: { "content-type": "text/html; charset=utf-8" },
         body: await page(),
       };
-    if (!["/state", "/hint", "/bot"].includes(path))
-      return json(404, { error: "Unknown route." });
+    if (!routes.includes(path)) return json(404, { error: "Unknown route." });
     if (method !== "POST")
       return json(405, { error: "Use POST for this route." });
     if (typeof rawBody !== "string" || rawBody.length > 20000)

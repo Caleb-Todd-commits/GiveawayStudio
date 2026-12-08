@@ -26,3 +26,10 @@ Open Architecture.pdf. Its editable Graphviz source is architecture.dot; paste i
 
 ## Credits
 Fairy-Stockfish WebAssembly by Fabian Fichter and contributors (https://github.com/fairy-stockfish/fairy-stockfish.wasm); chessops by Niklas Fiekas (https://github.com/niklasf/chessops). See bundled licenses and the pinned package lock. Opening theory: Mark Watkins, Losing Chess solution, https://magma.maths.usyd.edu.au/~watkins/LOSING_CHESS/ . The two endgame traps are illustrative exercises. Try the h-pawn queen trade to see a two-capture opening sequence.
+
+## Training workflows
+
+- **Game review** accepts a single antichess PGN. It follows the main line, including custom FEN starts. You can also choose **Review my decisions** in Bot arena. Pick White or Black to scan that side's decisions. The review skips compulsory moves with only one legal option and keeps up to three opportunities to retry. You can stop a long scan after the current move.
+- A decision is flagged only when two unrestricted searches agree on the same alternative and a two-candidate search shows an estimated advantage of at least 1.5 evaluation units at the same depth. Mate scores are treated as wins or losses. These are coaching estimates. A shallow search can miss opportunities. Position lab's **Analyze deeper** gives any position a seven-second search.
+- Select **Explore line** to step through a continuation and see when there is exactly one legal reply. **Return to position** restores your starting point. **Set up board** lets you place or erase pieces and select the side to move. **Download PGN** exports the board's played history.
+- In Opening school, **Opening drill · White** varies Black's reply after e3. **Opening drill · Black** lets you choose either pawn offer and practice the continuation. Missed studies are queued for another attempt.
