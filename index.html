@@ -36,7 +36,7 @@
       color: #52675d;
     }
     h1 {
-      font: clamp(38px, 6vw, 70px)/1.05 Georgia;
+      font: clamp(34px, 5vw, 54px)/1.05 Georgia;
       margin: 16px 0 10px;
       letter-spacing: -2px;
     }
@@ -73,10 +73,13 @@
       background: #244e3f;
       color: white;
     }
-    article {
+    .workspace {
       display: grid;
-      grid-template-columns: minmax(0, 1.3fr) minmax(260px, 1fr);
-      gap: clamp(18px, 4vw, 50px);
+      grid-template-columns: minmax(0, 1.35fr) minmax(240px, 1fr);
+      gap: clamp(16px, 3vw, 36px);
+    }
+    .board-area {
+      position: relative;
     }
     #board {
       display: grid;
@@ -84,6 +87,35 @@
       border: 5px solid #284438;
       border-radius: 5px;
       overflow: hidden;
+    }
+    #promo:not([hidden]) {
+      position: absolute;
+      inset: 5px;
+      z-index: 1;
+      display: grid;
+      grid-template: repeat(8, minmax(0, 1fr)) / repeat(8, minmax(0, 1fr));
+      background: #152b24a6;
+    }
+    .promotion-choices {
+      display: flex;
+      flex-direction: column;
+      background: #fffdf7;
+      border-radius: 5px;
+      box-shadow: 0 3px 14px #152b2490;
+      overflow: hidden;
+    }
+    .promotion-choices.from-bottom {
+      flex-direction: column-reverse;
+    }
+    .promotion-choices button {
+      flex: 1 1 0;
+      min-height: 0;
+      padding: 0;
+      background: transparent;
+    }
+    .promotion-choices button:hover,
+    .promotion-choices button:focus-visible {
+      background: #efbe67;
     }
     .sq {
       border: 0;
@@ -133,7 +165,7 @@
       background: #fffdf7;
       border: 1px solid #d4d5c6;
       border-radius: 12px;
-      padding: 22px;
+      padding: clamp(12px, 2.2vw, 22px);
       align-self: start;
     }
     h2 {
@@ -175,6 +207,67 @@
     }
     #msg {
       color: #81450a;
+      margin: 0 0 14px;
+    }
+    #msg:empty {
+      display: none;
+    }
+    .move-controls {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    #panel .move-controls button {
+      margin: 0;
+      padding-inline: 6px;
+    }
+    .board-tools {
+      justify-content: space-between;
+    }
+    .board-tools details {
+      margin-left: auto;
+    }
+    summary {
+      cursor: pointer;
+      font-weight: 650;
+      padding: 8px 0;
+    }
+    .board-tools details button {
+      display: block;
+      margin-bottom: 6px;
+    }
+    .engine-lines {
+      display: grid;
+      gap: 8px;
+      margin: 12px 0;
+    }
+    .engine-lines:empty {
+      display: none;
+    }
+    #panel .candidate {
+      display: grid;
+      gap: 4px;
+      width: 100%;
+      margin: 0;
+      text-align: left;
+      overflow-wrap: anywhere;
+    }
+    .candidate[aria-pressed="true"] {
+      background: #e5eee4;
+      border-color: #285942;
+    }
+    .candidate small,
+    .shortcut {
+      color: #52675d;
+    }
+    .shortcut {
+      margin: 4px 0;
+      font-size: 13px;
+    }
+    .position-options {
+      margin-top: 10px;
+    }
+    #variation p {
+      margin: 0 0 6px;
     }
     #history {
       overflow-wrap: anywhere;
@@ -182,8 +275,8 @@
     a {
       color: #236145;
     }
-    @media (max-width: 720px) {
-      article {
+    @media (max-width: 580px) {
+      .workspace {
         grid-template-columns: 1fr;
       }
       .sq {
@@ -226,22 +319,30 @@
     <h1 id="title">Position lab</h1>
     <p id="subtitle"></p>
     <nav id="tabs"></nav>
-    <article>
+    <article class="workspace">
       <section>
-        <div id="board" aria-label="Antichess board"></div>
-        <div class="row">
-          <b id="status"></b><button id="flip">Flip board</button
-          ><button id="undo">Undo</button>
+        <div class="board-area">
+          <div id="board" aria-label="Antichess board"></div>
+          <div id="promo" hidden></div>
         </div>
-        <div id="promo"></div>
-        <p id="msg" role="status"></p>
+        <div class="row board-tools">
+          <b id="status"></b>
+          <details>
+            <summary>Board options</summary>
+            <button id="flip">Flip board</button>
+            <button id="undo" hidden>Undo turn</button>
+          </details>
+        </div>
       </section>
-      <aside>
+      <aside aria-label="Board responses and controls">
+        <p id="msg" role="status"></p>
         <section id="panel"></section>
         <hr />
-        <b>Move history</b>
-        <p id="history"></p>
-        <button id="savePgn">Download PGN</button>
+        <details>
+          <summary>Move history</summary>
+          <p id="history"></p>
+          <button id="savePgn">Download PGN</button>
+        </details>
         <details>
           <summary>Rules of giveaway</summary>
           <p>
@@ -332,7 +433,8 @@
     let reviewGame = null,
       activeProblem = null,
       stopReview = false,
-      preview = null;
+      preview = null,
+      analysis = null;
     let mode = 0,
       fen = start,
       moves = [],
@@ -414,6 +516,7 @@
       const history = saved?.moves || [];
       const next = await request("/state", { fen: f, moves: history });
       preview = null;
+      analysis = null;
       draft = null;
       mode = i;
       fen = f;
@@ -462,6 +565,8 @@
     }
     async function reset(f = start) {
       const next = await request("/state", { fen: f, moves: [] });
+      preview = null;
+      analysis = null;
       fen = f;
       moves = [];
       state = next;
@@ -479,8 +584,11 @@
       return fen.split(/\s+/)[1] === "b" ? "black" : "white";
     }
     function draw() {
+      const focusedSquare = $("board").contains(document.activeElement)
+        ? document.activeElement.dataset.square
+        : null;
+      closePromotion();
       $("board").replaceChildren();
-      $("promo").replaceChildren();
       let files = "abcdefgh",
         ranks = "87654321";
       if (flipped) {
@@ -507,6 +615,7 @@
             "aria-label",
             sq + " " + (p ? p.color + " " + p.role : "empty"),
           );
+          b.dataset.square = sq;
           b.innerHTML =
             '<span class="glyph">' +
             (p ? glyph[p.role] : "") +
@@ -516,10 +625,13 @@
           b.onclick = () => run(() => square(sq));
           $("board").append(b);
         }
+      if (focusedSquare) focusSquare(focusedSquare);
       $("status").textContent =
         state.result ||
         (state.turn === "white" ? "White" : "Black") + " to move";
       $("history").textContent = state.log.join(" · ") || "Starting position";
+      $("undo").hidden = mode !== 2;
+      if (mode === 2) $("coach").disabled = !moves.length;
       $("undo").disabled =
         !moves.length ||
         mode === 1 ||
@@ -529,16 +641,12 @@
             practiceStart +
               (readRootTurn() !== human && practiceStart === 0 ? 1 : 0));
       if ($("current")) $("current").value = state.fen;
-      if (mode === 0 && $("lines") && $("lines").dataset.fen !== state.fen)
-        $("lines").replaceChildren();
       if (draft) {
         $("status").textContent = "Position editor";
         $("undo").disabled = true;
         return;
       }
       if (mode === 0 && $("hint")) {
-        $("deep").disabled = Boolean(state.result);
-        $("hint").disabled = Boolean(state.result);
         $("practice").disabled = Boolean(state.result);
       }
       if (state.mustCapture)
@@ -553,10 +661,17 @@
             preview.base.concat(preview.pv.slice(0, preview.index)).join(" ")
         )
           preview = null;
+        renderAnalysis();
         showVariation();
+        updateMoveControls();
       }
-      if (mode === 1 && moves.length === lessons[lesson][2].length)
-        $("task").textContent = lessons[lesson][4];
+      if (mode === 1) {
+        const study = lessons[lesson];
+        const complete = moves.length === study[2].length;
+        $("task").textContent = study[complete ? 4 : 3];
+        $("nextMove").disabled = complete;
+        $("previousMove").disabled = !moves.length;
+      }
     }
     async function square(sq) {
       if (draft) {
@@ -576,22 +691,76 @@
         ? state.legal.filter((u) => u.startsWith(selected + sq))
         : [];
       if (options.length > 1) {
-        $("promo").replaceChildren();
-        for (const u of options) {
-          let b = document.createElement("button");
-          b.textContent =
-            "Promote to " +
-            { q: "queen", r: "rook", b: "bishop", n: "knight", k: "king" }[
-              u[4]
-            ];
-          b.onclick = () => run(() => play(u));
-          $("promo").append(b);
-        }
+        showPromotion(sq, options);
         return;
       }
       if (options.length) return play(options[0]);
       selected = state.legal.some((u) => u.startsWith(sq)) ? sq : "";
       draw();
+    }
+    function focusSquare(sq) {
+      $("board").querySelector('[data-square="' + sq + '"]')?.focus({ preventScroll: true });
+    }
+    function closePromotion() {
+      $("promo").hidden = true;
+      $("promo").replaceChildren();
+      $("board").inert = false;
+    }
+    function showPromotion(sq, options) {
+      const overlay = $("promo");
+      const choices = document.createElement("div");
+      choices.className = "promotion-choices";
+      choices.setAttribute("role", "group");
+      choices.setAttribute("aria-label", "Choose a promotion piece");
+      const file = "abcdefgh".indexOf(sq[0]);
+      const fromBottom = sq[1] === (flipped ? "8" : "1");
+      choices.style.gridColumn = flipped ? 8 - file : file + 1;
+      choices.style.gridRow = (fromBottom ? 9 - options.length : 1) + " / span " + options.length;
+      choices.classList.toggle("from-bottom", fromBottom);
+      const cancel = () => {
+        closePromotion();
+        focusSquare(sq);
+      };
+      for (const code of "qrbnk") {
+        const u = options.find((move) => move[4] === code);
+        if (!u) continue;
+        const role = { q: "queen", r: "rook", b: "bishop", n: "knight", k: "king" }[code];
+        const choice = button("", () =>
+          run(async () => {
+            closePromotion();
+            await play(u);
+            focusSquare(sq);
+          }),
+        );
+        choice.className = "sq " + state.turn;
+        choice.setAttribute("aria-label", "Promote to " + role);
+        const piece = document.createElement("span");
+        piece.className = "glyph";
+        piece.setAttribute("aria-hidden", "true");
+        piece.textContent = glyph[role];
+        choice.append(piece);
+        choices.append(choice);
+      }
+      overlay.onclick = (event) => {
+        if (event.target === overlay) cancel();
+      };
+      overlay.onkeydown = (event) => {
+        if (event.key === "Escape") {
+          event.preventDefault();
+          cancel();
+        } else if (event.key === "ArrowUp" || event.key === "ArrowDown") {
+          event.preventDefault();
+          const forward = (event.key === "ArrowDown") !== fromBottom;
+          const target = forward
+            ? event.target.nextElementSibling
+            : event.target.previousElementSibling;
+          target?.focus({ preventScroll: true });
+        }
+      };
+      overlay.replaceChildren(choices);
+      overlay.hidden = false;
+      $("board").inert = true;
+      choices.firstElementChild.focus({ preventScroll: true });
     }
     async function bot() {
       if (!state.result && state.turn !== human) {
@@ -618,11 +787,12 @@
         return;
       }
       if (mode === 1 && moves.length === 0) {
+        const chosen = lesson;
         if (lesson === mixedWhite && u === "e2e3")
           lesson = Math.random() < 0.5 ? 1 : 2;
         if (lesson === mixedBlack && ["b7b5", "h7h5"].includes(u))
           lesson = u === "b7b5" ? blackBishop : blackQueen;
-        panel();
+        if (lesson !== chosen) panel();
       }
       const l = lessons[lesson];
       if (mode === 1 && u !== l[2][moves.length]) {
@@ -643,6 +813,8 @@
       await move(u);
       if (mode === 2) await bot();
     }
+    const moveButtons =
+      '<div class="row move-controls"><button id="previousMove" aria-keyshortcuts="ArrowLeft">Previous move</button><button class="primary" id="nextMove" aria-keyshortcuts="ArrowRight">Next move</button></div><p class="shortcut"><kbd>←</kbd> Previous move · <kbd>→</kbd> Next move</p>';
     function panel() {
       $("title").textContent = names[mode];
       $("subtitle").textContent = desc[mode];
@@ -651,12 +823,14 @@
       );
       if (mode === 0) {
         $("panel").innerHTML =
-          '<h2>Analyze a position</h2><label for="fen">Starting FEN</label><input id="fen" spellcheck="false"><div class="row"><button id="load">Load FEN</button><button id="fresh">Starting board</button><button id="edit">Set up board</button></div><button class="primary" id="hint">Find best moves</button> <button id="deep">Analyze deeper · 7s</button> <button id="practice">Play this position</button><div id="lines" aria-live="polite"></div><div id="variation"></div><details><summary>Current FEN</summary><input id="current" readonly aria-label="Current FEN"></details>';
+          '<h2>Engine analysis</h2>' + moveButtons +
+          '<div id="lines" class="engine-lines" aria-label="Candidate lines" aria-live="polite"></div><div id="variation"><p id="lineProgress" role="status"></p><button id="exitLine">Return to position</button></div><div class="row"><button id="hint">Find best moves</button></div><details class="position-options"><summary>Position options</summary><label for="fen">Starting FEN</label><input id="fen" spellcheck="false"><div class="row"><button id="load">Load FEN</button><button id="fresh">Starting board</button><button id="edit">Set up board</button></div><div class="row"><button id="deep">Analyze deeper · 7s</button><button id="practice">Play this position</button></div><label for="current">Current FEN</label><input id="current" readonly></details>';
         $("edit").onclick = () => run(editBoard);
         $("fen").value = fen;
         $("current").onfocus = () => $("current").select();
-        $("current").parentElement.ontoggle = () =>
-          ($("current").value = state.fen);
+        $("fen").onkeydown = (event) => {
+          if (event.key === "Enter") $("load").click();
+        };
         $("practice").onclick = () =>
           run(async () => {
             await switchBoard(2, {
@@ -674,49 +848,27 @@
             await reset();
             $("fen").value = start;
           });
-        const searchHints = (deep) =>
+        $("hint").onclick = () => run(() => searchHints(false));
+        $("deep").onclick = () => run(() => searchHints(true));
+        $("nextMove").onclick = () => run(nextMove);
+        $("previousMove").onclick = () =>
           run(async () => {
-            if (state.result) return;
-            $("msg").textContent = "Searching three candidate lines…";
-            const prior =
-              $("lines").dataset.fen === state.fen
-                ? $("lines").dataset.top
-                : null;
-            const a = await request("/hint", { deep });
-            $("msg").textContent =
-              "Scores favor the side to move when positive. # indicates a forced finish.";
-            if (deep && prior)
-              $("msg").textContent +=
-                prior === a.lines[0]?.uci
-                  ? " The top move stayed the same."
-                  : " The top move changed at the longer search.";
-            $("lines").dataset.top = a.lines[0]?.uci;
-            $("lines").replaceChildren();
-            $("lines").dataset.fen = state.fen;
-            for (const l of a.lines) {
-              const d = document.createElement("div");
-              d.className = "line";
-              d.textContent = l.score + " · " + l.line + " · depth " + l.depth;
-              const playButton = document.createElement("button");
-              playButton.textContent = "Play " + l.uci;
-              playButton.onclick = () => run(() => move(l.uci));
-              const follow = button("Explore line", () =>
-                run(async () => {
-                  preview = { base: [...moves], pv: l.pv, index: 0 };
-                  await stepVariation(1);
-                }),
-              );
-              d.append(" ", playButton, " ", follow);
-              $("lines").append(d);
-            }
+            if (preview) await stepVariation(preview.index - 1);
+            else await undoMove();
           });
-        $("hint").onclick = () => searchHints(false);
-        $("deep").onclick = () => searchHints(true);
+        $("exitLine").onclick = () =>
+          run(async () => {
+            await stepVariation(0);
+            preview = null;
+            draw();
+            $("hint").focus();
+          });
       }
       if (mode === 3) reviewPanel();
       if (mode === 1) {
         $("panel").innerHTML =
-          '<h2>Guided studies</h2><label for="study">Lesson</label><select id="study"></select><p id="task"></p><button id="clue">Show next move</button> <button id="revisit">Retry a missed study</button> <button id="again">Restart</button><p><a href="https://antichess.onrender.com/watkins/" target="_blank" rel="noopener">Explore the Watkins opening tree ↗</a></p>';
+          '<h2>Guided studies</h2><label for="study">Lesson</label><select id="study"></select><p id="task"></p>' + moveButtons +
+          '<details><summary>Study options</summary><button id="clue">Show hint</button> <button id="revisit">Retry a missed study</button> <button id="again">Restart</button><p><a href="https://antichess.onrender.com/watkins/" target="_blank" rel="noopener">Explore the Watkins opening tree ↗</a></p></details>';
         lessons.forEach((l) => $("study").add(new Option(l[0])));
         $("study").selectedIndex = lesson;
         $("task").textContent = lessons[lesson][3];
@@ -728,6 +880,7 @@
               fen: lessons[chosen][1],
               moves: [],
             });
+            $("nextMove").focus();
           });
         $("revisit").disabled = !missed.length;
         $("revisit").onclick = () =>
@@ -744,15 +897,22 @@
         $("clue").onclick = () =>
           ($("msg").textContent =
             lessons[lesson][2][moves.length] || lessons[lesson][4]);
-        $("again").onclick = () =>
+        $("nextMove").onclick = () =>
+          run(() => play(lessons[lesson][2][moves.length]));
+        $("previousMove").onclick = () =>
           run(async () => {
-            await reset(lessons[lesson][1]);
-            panel();
+            const previous = moves.slice(0, Math.max(0, moves.length - (moves.length % 2 ? 1 : 2)));
+            state = await request("/state", { moves: previous });
+            moves = previous;
+            selected = "";
+            draw();
           });
+        $("again").onclick = () =>
+          run(() => reset(lessons[lesson][1]));
       }
       if (mode === 2) {
         $("panel").innerHTML =
-          '<h2>Choose an opponent</h2><label for="level">Playing strength</label><select id="level"></select><label for="side">Your pieces</label><select id="side"><option>white</option><option>black</option></select><div class="row"><button class="primary" id="newgame">Start game</button><button id="retry">Resume game</button><button id="review">Analyze this game</button><button id="coach">Review my decisions</button></div><p>Fairy-Stockfish plays the strongest level at full skill with a 2.3-second search per move.</p>';
+          '<h2>Choose an opponent</h2><label for="level">Playing strength</label><select id="level"></select><label for="side">Your pieces</label><select id="side"><option>white</option><option>black</option></select><div class="row"><button class="primary" id="newgame">Start game</button><button id="retry">Resume game</button><button id="coach">Review game</button><button id="review">Open in Position lab</button></div><p>Fairy-Stockfish plays the strongest level at full skill with a 2.3-second search per move.</p>';
         [
           "Beginner",
           "Casual",
@@ -902,21 +1062,95 @@
       element.onclick = action;
       return element;
     }
-    async function stepVariation(index) {
-      const path = preview.base.concat(preview.pv.slice(0, index));
+    function currentAnalysis() {
+      const base = preview?.base ?? moves;
+      return analysis?.fen === fen && analysis.moves.join(" ") === base.join(" ")
+        ? analysis
+        : null;
+    }
+    async function searchHints(deep) {
+      const prior = currentAnalysis()?.lines[0]?.uci;
+      $("msg").textContent = "Searching candidate lines…";
+      const result = await request("/hint", { deep });
+      analysis = { fen, moves: [...moves], lines: result.lines };
+      $("lines").replaceChildren();
+      renderAnalysis();
+      $("msg").textContent = result.lines.length
+        ? "Positive scores favor the side to move. # marks a forced finish."
+        : "The engine found no continuation for this position.";
+      if (deep && prior && result.lines.length)
+        $("msg").textContent += prior === result.lines[0].uci
+          ? " The top move stayed the same."
+          : " The deeper search found a different top move.";
+      return result.lines;
+    }
+    function renderAnalysis() {
+      const box = $("lines");
+      const result = currentAnalysis();
+      if (!result) {
+        box.replaceChildren();
+        return;
+      }
+      if (!box.childElementCount) {
+        result.lines.forEach((line, index) => {
+          const candidate = button("", () => run(() => startVariation(line, 0)));
+          candidate.className = "candidate";
+          const title = document.createElement("strong");
+          title.textContent = line.line;
+          const details = document.createElement("small");
+          details.textContent =
+            (index === 0 ? "Top line · " : "") + line.score + " · Depth " + line.depth;
+          candidate.append(title, details);
+          box.append(candidate);
+        });
+      }
+      [...box.children].forEach((candidate, index) =>
+        candidate.setAttribute("aria-pressed", preview?.uci === result.lines[index].uci),
+      );
+    }
+    function startVariation(line, index) {
+      return stepVariation(index, {
+        base: [...(preview?.base ?? moves)],
+        pv: line.pv,
+        uci: line.uci,
+      });
+    }
+    async function nextMove() {
+      if (preview) {
+        const index = preview.index + 1;
+        if (index <= preview.pv.length) return stepVariation(index);
+        $("msg").textContent = "Searching for the next move…";
+        const { lines } = await request("/hint");
+        const continuation = lines[0]?.pv;
+        $("msg").textContent = continuation?.length
+          ? ""
+          : "The engine found no further moves.";
+        if (continuation?.length)
+          await stepVariation(index, { ...preview, pv: preview.pv.concat(continuation) });
+        return;
+      }
+      const [top] = currentAnalysis()?.lines ?? await searchHints(false);
+      if (top) await startVariation(top, 1);
+    }
+    function updateMoveControls() {
+      if (mode !== 0 || !$("nextMove")) return;
+      $("previousMove").disabled = !(preview ? preview.index : moves.length);
+      $("nextMove").disabled = Boolean(state.result);
+      $("hint").disabled = $("deep").disabled = Boolean(preview || state.result);
+    }
+    async function stepVariation(index, line = preview) {
+      const path = line.base.concat(line.pv.slice(0, index));
       const next = await request("/state", { moves: path });
-      preview.index = index;
+      preview = { ...line, index };
       moves = path;
       state = next;
       selected = "";
       draw();
     }
     function showVariation() {
-      const box = $("variation");
-      box.replaceChildren();
+      $("variation").hidden = !preview;
       if (!preview) return;
-      const info = document.createElement("p");
-      info.textContent =
+      $("lineProgress").textContent =
         "Engine line · " +
         preview.index +
         " / " +
@@ -926,27 +1160,6 @@
           state.legal.length +
             " legal " +
             (state.legal.length === 1 ? "move" : "moves"));
-      const back = button("Previous", () =>
-        run(() => stepVariation(preview.index - 1)),
-      );
-      const next = button("Next", () =>
-        run(() => stepVariation(preview.index + 1)),
-      );
-      back.disabled = !preview.index;
-      next.disabled =
-        Boolean(state.result) || preview.index === preview.pv.length;
-      box.append(
-        info,
-        back,
-        next,
-        button("Return to position", () =>
-          run(async () => {
-            await stepVariation(0);
-            preview = null;
-            draw();
-          }),
-        ),
-      );
     }
     function explanation(p) {
       return (
@@ -970,6 +1183,7 @@
         moves: game.moves,
         flipped: side === "black",
       });
+      await scanReview();
     }
     async function showProblem(i) {
       const p = reviewGame.problems[i];
@@ -998,6 +1212,8 @@
       activeProblem = null;
       game.summary = "";
       reviewPanel();
+      $("reviewSide").disabled = true;
+      $("scanGame").hidden = true;
       $("stopScan").hidden = false;
       try {
         for (const ply of indices) {
@@ -1237,7 +1453,8 @@
 
     function reviewPanel() {
       $("panel").innerHTML =
-        '<h2>Game review</h2><section id="linkedHistory"></section><hr><label for="pgn">Import an antichess PGN</label><textarea id="pgn" placeholder="Paste a game from Lichess"></textarea><button id="importGame">Load game</button><div id="reviewBody"></div>';
+        '<h2>Game review</h2><div id="reviewBody"></div><details id="reviewSources"><summary>Load a game</summary><section id="linkedHistory"></section><hr><label for="pgn">Import an antichess PGN</label><textarea id="pgn" placeholder="Paste a game from Lichess"></textarea><button id="importGame">Load and review</button></details>';
+      $("reviewSources").open = !reviewGame;
       historyPanel();
       $("importGame").onclick = () =>
         run(async () => {
@@ -1247,6 +1464,8 @@
       const box = $("reviewBody");
       if (!reviewGame) return;
       const g = reviewGame;
+      const loaded = document.createElement("p");
+      loaded.textContent = g.moves.length + (g.moves.length === 1 ? " move loaded" : " moves loaded");
       const label = document.createElement("label");
       label.textContent = "Review side";
       label.htmlFor = "reviewSide";
@@ -1261,11 +1480,7 @@
           return;
         }
         g.side = side.value;
-        g.problems = [];
-        activeProblem = null;
-        g.summary = "";
-        reviewPanel();
-        remember();
+        run(scanReview);
       };
       const stop = button("Stop after this move", () => {
         stopReview = true;
@@ -1277,11 +1492,14 @@
       progress.setAttribute("role", "status");
       progress.textContent =
         g.summary ||
-        g.moves.length + " plies loaded. Forced moves are skipped.";
+        "Forced moves are skipped.";
+      const scan = button(g.summary ? "Review again" : "Find missed opportunities", () => run(scanReview));
+      scan.id = "scanGame";
       box.append(
+        loaded,
         label,
         side,
-        button("Find missed opportunities", () => run(scanReview)),
+        scan,
         stop,
         progress,
       );
@@ -1309,8 +1527,7 @@
               moves: g.moves.slice(0, p.ply),
               flipped: g.side === "black",
             });
-            preview = { base: [...moves], pv: p.best.pv, index: 0 };
-            await stepVariation(1);
+            await startVariation(p.best, 1);
           }),
         ),
       );
@@ -1333,21 +1550,35 @@
         remember();
       }
     };
-    $("undo").onclick = () =>
-      run(async () => {
-        const previous = moves.slice(
-          0,
-          Math.max(
-            mode === 2 ? practiceStart : 0,
-            moves.length - (mode === 2 && state.turn === human ? 2 : 1),
-          ),
-        );
-        state = await request("/state", { moves: previous });
-        moves = previous;
-        selected = "";
-        draw();
-        if (mode === 2) await bot();
-      });
+    async function undoMove() {
+      const previous = moves.slice(
+        0,
+        Math.max(
+          mode === 2 ? practiceStart : 0,
+          moves.length - (mode === 2 && state.turn === human ? 2 : 1),
+        ),
+      );
+      state = await request("/state", { moves: previous });
+      moves = previous;
+      selected = "";
+      draw();
+      if (mode === 2) await bot();
+    }
+    $("undo").onclick = () => run(undoMove);
+    window.addEventListener("keydown", (event) => {
+      if (
+        (event.key !== "ArrowLeft" && event.key !== "ArrowRight") ||
+        event.defaultPrevented ||
+        event.isComposing ||
+        event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
+        event.target.closest?.("input, textarea, select, [contenteditable]") ||
+        $("promo").childElementCount
+      ) return;
+      const control = $(event.key === "ArrowRight" ? "nextMove" : "previousMove");
+      if (!control) return;
+      event.preventDefault();
+      if (!event.repeat && !control.disabled) control.click();
+    });
     $("savePgn").onclick = () => {
       if (state) exportPGN();
     };
