@@ -1,45 +1,651 @@
-<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Giveaway Studio</title>
-<style>
-*{box-sizing:border-box}body{margin:0;background:#f5f2e9;color:#1d342d;font:16px 'DM Sans',system-ui,sans-serif}header,main{max-width:1130px;margin:auto;padding:20px 4%}header{display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid #c9cbbd}header strong{font: bold 23px Georgia}header small{color:#52675d}h1{font:clamp(38px,6vw,70px)/1.05 Georgia;margin:16px 0 10px;letter-spacing:-2px}p{line-height:1.55}nav{display:flex;gap:8px;margin:22px 0}button,select,input{font:inherit}button,select{cursor:pointer;border:1px solid #b5c0ad;background:#faf9f4;color:#1d342d;border-radius:7px;padding:9px 13px}button:hover{border-color:#285942}button:disabled{opacity:.5}nav [aria-pressed=true],.primary{background:#244e3f;color:white}article{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(260px,1fr);gap:clamp(18px,4vw,50px)}#board{display:grid;grid-template-columns:repeat(8,1fr);border:5px solid #284438;border-radius:5px;overflow:hidden}.sq{border:0;border-radius:0;position:relative;padding:0;aspect-ratio:1;display:grid;place-items:center;background:#e2e4c9;color:#17291e;font:clamp(25px,5vw,53px)/1 Georgia}.dark{background:#789981}.white .glyph{color:#fffdf1;-webkit-text-stroke:1px #253b30;text-shadow:0 1px 2px #344d39}.sq.selected{background:#efbe67}.sq.target:after{content:'';position:absolute;inset:34%;border-radius:50%;background:#f6a934b5}.sq small{position:absolute;bottom:2px;left:3px;font:9px system-ui;color:#334e37}aside{background:#fffdf7;border:1px solid #d4d5c6;border-radius:12px;padding:22px;align-self:start}h2{font:30px Georgia;margin:0 0 12px}label{display:block;margin:14px 0 5px;font-size:14px;font-weight:650}input,select{width:100%;padding:9px;border:1px solid #b5c0ad;border-radius:6px}hr{border:0;border-top:1px solid #d2d6c8;margin:18px 0}.row{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:10px 0}.line{padding:9px 0;border-bottom:1px solid #ddd;font-size:14px}#status{font-weight:700}#msg{color:#81450a}#history{overflow-wrap:anywhere}a{color:#236145}@media(max-width:720px){article{grid-template-columns:1fr}.sq{font-size:9vw}header small{display:none}nav button{flex:1;padding:8px 3px}}
-</style>
-<header><strong>♞ Giveaway Studio</strong><small>Antichess training board</small></header><main><h1 id="title">Position lab</h1><p id="subtitle"></p><nav id="tabs"></nav><article><section><div id="board" aria-label="Antichess board"></div><div class="row"><b id="status"></b><button id="flip">Flip board</button><button id="undo">Undo</button></div><div id="promo"></div><p id="msg" role="status"></p></section><aside><section id="panel"></section><hr><b>Move history</b><p id="history"></p><details><summary>Rules of giveaway</summary><p>Capture whenever you can. Choose freely between legal captures. Win by losing every piece or having no legal move on your turn. Kings can be captured, and a pawn can promote to a king. Castling is unavailable.</p></details></aside></article></main>
-<script>
-const $=id=>document.getElementById(id),start='rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w - - 0 1';
-const lessons=[
- ['The winning first move',start,['e2e3'],'White to play. Find the first move in Mark Watkins’s proven winning strategy.','e3 opens the f1 bishop’s diagonal while keeping the d-pawn on its starting square. The proof depends on precise follow-up play.'],
- ['The b5 invitation',start,['e2e3','b7b5','f1b5'],'Play the proven opener. Black will offer a pawn on b5. Follow the compulsory capture.','After 1.e3 b5, White must play Bxb5. Black used the capture rule to choose where your bishop lands.'],
- ['Offer the last pawn','8/8/8/2p5/8/3P4/8/8 w - - 0 1',['d3d4','c5d4'],'Find a pawn push that makes Black take your last piece.','d4 puts your only pawn on the capture square. Black must take it and White wins.'],
- ['Walk into capture','8/8/8/8/2p5/8/3K4/8 w - - 0 1',['d2d3','c4d3'],'White has just a king. Offer it to the black pawn.','Kd3 wins because a king may move into capture. Black has exactly one legal reply.']
-];
-let mode=0,fen=start,moves=[],state,selected='',flipped=false,busy=false,level=3,human='white',lesson=0;
-const names=['Position lab','Opening school','Bot arena'],desc=['Compare candidate moves and test your own continuation.','Practice openings and forced-capture traps one move at a time.','Choose your opponent and play a full game of giveaway.'];
-const glyph={pawn:'♟',king:'♚',queen:'♛',rook:'♜',bishop:'♝',knight:'♞'};
-async function request(path,extra={}){let r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({fen,moves,...extra})});if(!r.ok)throw Error('Request failed. Check the FEN or retry.');return r.json()}
-async function run(fn){if(busy)return;busy=true;$('msg').textContent='';try{await fn()}catch(e){$('msg').textContent=e.message}finally{busy=false}}
-async function reset(f=start){const next=await request('/state',{fen:f,moves:[]});fen=f;moves=[];state=next;selected='';draw()}
-async function move(u){const next=await request('/state',{moves:[...moves,u]});moves.push(u);state=next;selected='';draw()}
-function draw(){
- $('board').replaceChildren();$('promo').replaceChildren();let files='abcdefgh',ranks='87654321';if(flipped){files='hgfedcba';ranks='12345678'}
- for(const r of ranks)for(const f of files){const sq=f+r,p=state.board[sq],b=document.createElement('button');
- b.className='sq '+((f.charCodeAt(0)-97+Number(r))%2?'dark ':'')+(p?.color||'')+(sq===selected?' selected':'')+(selected&&state.legal.some(m=>m.startsWith(selected+sq))?' target':'');
- b.setAttribute('aria-label',sq+' '+(p?p.color+' '+p.role:'empty'));b.innerHTML='<span class="glyph">'+(p?glyph[p.role]:'')+'</span><small>'+sq+'</small>';b.onclick=()=>run(()=>square(sq));$('board').append(b)}
- $('status').textContent=state.result||((state.turn==='white'?'White':'Black')+' to move');$('history').textContent=state.log.join(' · ')||'Starting position';$('undo').disabled=!moves.length||mode===1;
- if($('current'))$('current').value=state.fen;
- if(mode===0&&$('lines'))$('lines').replaceChildren();
-}
-async function square(sq){if(state.result||mode===2&&state.turn!==human||mode===1&&moves.length===lessons[lesson][2].length)return;
- const options=selected?state.legal.filter(u=>u.startsWith(selected+sq)):[];
- if(options.length>1){$('promo').replaceChildren();for(const u of options){let b=document.createElement('button');b.textContent='Promote to '+({q:'queen',r:'rook',b:'bishop',n:'knight',k:'king'}[u[4]]);b.onclick=()=>run(()=>play(u));$('promo').append(b)}return}
- if(options.length)return play(options[0]);selected=state.legal.some(u=>u.startsWith(sq))?sq:'';draw()}
-async function bot(){if(!state.result&&state.turn!==human){$('msg').textContent='Opponent is thinking…';await move((await request('/bot',{level})).best);$('msg').textContent=''}}
-async function play(u){const l=lessons[lesson];if(mode===1&&u!==l[2][moves.length]){$('msg').textContent='Try another move. '+l[3];return}
- await move(u);if(mode===2)await bot();if(mode===1){if(moves.length<l[2].length)await move(l[2][moves.length]);if(moves.length===l[2].length)$('msg').textContent=l[4]}}
-function panel(){ $('title').textContent=names[mode];$('subtitle').textContent=desc[mode];[...$('tabs').children].forEach((b,i)=>b.setAttribute('aria-pressed',mode===i));
- if(mode===0){$('panel').innerHTML='<h2>Analyze a position</h2><label for="fen">Starting FEN</label><input id="fen" spellcheck="false"><div class="row"><button id="load">Load FEN</button><button id="fresh">Starting board</button></div><button class="primary" id="hint">Find best moves</button> <button id="practice">Play this position</button><div id="lines" aria-live="polite"></div><details><summary>Current FEN</summary><input id="current" readonly aria-label="Current FEN"></details>';$('fen').value=fen;$('current').onfocus=()=>$('current').select();$('current').parentElement.ontoggle=()=>$('current').value=state.fen;
- $('practice').onclick=()=>run(async()=>{mode=2;human=state.turn;flipped=human==='black';draw();panel()});$('load').onclick=()=>run(()=>reset($('fen').value.trim()));$('fresh').onclick=()=>run(async()=>{await reset();$('fen').value=start});$('hint').onclick=()=>run(async()=>{if(state.result)return;$('msg').textContent='Searching three candidate lines…';const a=await request('/hint');$('msg').textContent='Scores favor the side to move when positive. # indicates a forced finish.';$('lines').replaceChildren();for(const l of a.lines){const d=document.createElement('div');d.className='line';d.textContent=l.score+' · '+l.line+' · depth '+l.depth;$('lines').append(d)}})}
- if(mode===1){$('panel').innerHTML='<h2>Guided studies</h2><label for="study">Lesson</label><select id="study"></select><p id="task"></p><button id="clue">Show next move</button> <button id="again">Restart</button><p><a href="https://antichess.onrender.com/watkins/" target="_blank" rel="noopener">Explore the Watkins opening tree ↗</a></p>';lessons.forEach(l=>$('study').add(new Option(l[0])));$('study').selectedIndex=lesson;$('task').textContent=lessons[lesson][3];$('study').onchange=()=>run(async()=>{lesson=$('study').selectedIndex;await reset(lessons[lesson][1]);panel()});$('clue').onclick=()=>$('msg').textContent=lessons[lesson][2][moves.length]||lessons[lesson][4];$('again').onclick=()=>run(()=>reset(lessons[lesson][1]))}
- if(mode===2){$('panel').innerHTML='<h2>Choose an opponent</h2><label for="level">Playing strength</label><select id="level"></select><label for="side">Your pieces</label><select id="side"><option>white</option><option>black</option></select><div class="row"><button class="primary" id="newgame">Start game</button><button id="retry">Resume game</button></div><p>Fairy-Stockfish plays the strongest level at full skill with a 2.3-second search per move.</p>';['Beginner','Casual','Club','Advanced','Expert','Full engine'].forEach(s=>$('level').add(new Option(s)));$('level').selectedIndex=level;$('side').value=human;$('newgame').onclick=()=>run(async()=>{level=$('level').selectedIndex;human=$('side').value;flipped=human==='black';await reset();await bot()});$('retry').onclick=()=>run(bot)}
-}
-names.forEach((n,i)=>{let b=document.createElement('button');b.textContent=n;b.onclick=()=>run(async()=>{if(mode===i)return;mode=i;flipped=mode===2&&human==='black';await reset(mode===1?lessons[lesson][1]:start);panel();if(mode===2)await bot()});$('tabs').append(b)});
-$('flip').onclick=()=>{if(state){flipped=!flipped;draw()}};$('undo').onclick=()=>run(async()=>{const previous=moves.slice(0,Math.max(0,moves.length-(mode===2&&state.turn===human?2:1)));state=await request('/state',{moves:previous});moves=previous;selected='';draw();if(mode===2)await bot()});run(async()=>{await reset();panel()});
-</script></html>
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" /><meta
+    name="viewport"
+    content="width=device-width,initial-scale=1"
+  /><title>Giveaway Studio</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      background: #f5f2e9;
+      color: #1d342d;
+      font:
+        16px "DM Sans",
+        system-ui,
+        sans-serif;
+    }
+    header,
+    main {
+      max-width: 1130px;
+      margin: auto;
+      padding: 20px 4%;
+    }
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      border-bottom: 1px solid #c9cbbd;
+    }
+    header strong {
+      font: bold 23px Georgia;
+    }
+    header small {
+      color: #52675d;
+    }
+    h1 {
+      font: clamp(38px, 6vw, 70px)/1.05 Georgia;
+      margin: 16px 0 10px;
+      letter-spacing: -2px;
+    }
+    p {
+      line-height: 1.55;
+    }
+    nav {
+      display: flex;
+      gap: 8px;
+      margin: 22px 0;
+    }
+    button,
+    select,
+    input {
+      font: inherit;
+    }
+    button,
+    select {
+      cursor: pointer;
+      border: 1px solid #b5c0ad;
+      background: #faf9f4;
+      color: #1d342d;
+      border-radius: 7px;
+      padding: 9px 13px;
+    }
+    button:hover {
+      border-color: #285942;
+    }
+    button:disabled {
+      opacity: 0.5;
+    }
+    nav [aria-pressed="true"],
+    .primary {
+      background: #244e3f;
+      color: white;
+    }
+    article {
+      display: grid;
+      grid-template-columns: minmax(0, 1.3fr) minmax(260px, 1fr);
+      gap: clamp(18px, 4vw, 50px);
+    }
+    #board {
+      display: grid;
+      grid-template-columns: repeat(8, 1fr);
+      border: 5px solid #284438;
+      border-radius: 5px;
+      overflow: hidden;
+    }
+    .sq {
+      border: 0;
+      border-radius: 0;
+      position: relative;
+      padding: 0;
+      aspect-ratio: 1;
+      display: grid;
+      place-items: center;
+      background: #e2e4c9;
+      color: #17291e;
+      font: clamp(25px, 5vw, 53px)/1 Georgia;
+    }
+    .dark {
+      background: #789981;
+    }
+    .white .glyph {
+      color: #fffdf1;
+      -webkit-text-stroke: 1px #253b30;
+      text-shadow: 0 1px 2px #344d39;
+    }
+    .sq.last {
+      box-shadow: inset 0 0 0 3px #d1ad5f;
+    }
+    .sq:focus-visible {
+      outline: 3px solid #152f7b;
+      outline-offset: -4px;
+    }
+    .sq.selected {
+      background: #efbe67;
+    }
+    .sq.target:after {
+      content: "";
+      position: absolute;
+      inset: 34%;
+      border-radius: 50%;
+      background: #f6a934b5;
+    }
+    .sq small {
+      position: absolute;
+      bottom: 2px;
+      left: 3px;
+      font: 9px system-ui;
+      color: #334e37;
+    }
+    aside {
+      background: #fffdf7;
+      border: 1px solid #d4d5c6;
+      border-radius: 12px;
+      padding: 22px;
+      align-self: start;
+    }
+    h2 {
+      font: 30px Georgia;
+      margin: 0 0 12px;
+    }
+    label {
+      display: block;
+      margin: 14px 0 5px;
+      font-size: 14px;
+      font-weight: 650;
+    }
+    input,
+    select {
+      width: 100%;
+      padding: 9px;
+      border: 1px solid #b5c0ad;
+      border-radius: 6px;
+    }
+    hr {
+      border: 0;
+      border-top: 1px solid #d2d6c8;
+      margin: 18px 0;
+    }
+    .row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      margin: 10px 0;
+    }
+    .line {
+      padding: 9px 0;
+      border-bottom: 1px solid #ddd;
+      font-size: 14px;
+    }
+    #status {
+      font-weight: 700;
+    }
+    #msg {
+      color: #81450a;
+    }
+    #history {
+      overflow-wrap: anywhere;
+    }
+    a {
+      color: #236145;
+    }
+    @media (max-width: 720px) {
+      article {
+        grid-template-columns: 1fr;
+      }
+      .sq {
+        font-size: 9vw;
+      }
+      header small {
+        display: none;
+      }
+      nav button {
+        flex: 1;
+        padding: 8px 3px;
+      }
+    }
+  </style>
+  <header>
+    <strong>♞ Giveaway Studio</strong><small>Antichess training board</small>
+  </header>
+  <main>
+    <h1 id="title">Position lab</h1>
+    <p id="subtitle"></p>
+    <nav id="tabs"></nav>
+    <article>
+      <section>
+        <div id="board" aria-label="Antichess board"></div>
+        <div class="row">
+          <b id="status"></b><button id="flip">Flip board</button
+          ><button id="undo">Undo</button>
+        </div>
+        <div id="promo"></div>
+        <p id="msg" role="status"></p>
+      </section>
+      <aside>
+        <section id="panel"></section>
+        <hr />
+        <b>Move history</b>
+        <p id="history"></p>
+        <details>
+          <summary>Rules of giveaway</summary>
+          <p>
+            Capture whenever you can. Choose freely between legal captures. Win
+            by losing every piece or having no legal move on your turn. Kings
+            can be captured, and a pawn can promote to a king. Castling is
+            unavailable.
+          </p>
+        </details>
+      </aside>
+    </article>
+  </main>
+  <script>
+    const $ = (id) => document.getElementById(id),
+      start = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w - - 0 1";
+    const lessons = [
+      [
+        "The winning first move",
+        start,
+        ["e2e3"],
+        "White to play. Find the first move in Mark Watkins’s proven winning strategy.",
+        "e3 opens the f1 bishop’s diagonal while keeping the d-pawn on its starting square. The proof depends on precise follow-up play.",
+      ],
+      [
+        "The b5 invitation",
+        start,
+        ["e2e3", "b7b5", "f1b5"],
+        "Play the proven opener. Black will offer a pawn on b5. Follow the compulsory capture.",
+        "After 1.e3 b5, White must play Bxb5. Black used the capture rule to choose where your bishop lands.",
+      ],
+      [
+        "The h-pawn queen trade",
+        start,
+        ["e2e3", "h7h5", "d1h5", "h8h5"],
+        "Open with e3. After Black advances the h-pawn, find the compulsory capture.",
+        "The queen must capture on h5. The rook must then take the queen. Trace both diagonals and files before offering a pawn.",
+      ],
+      [
+        "Offer the last pawn",
+        "8/8/8/2p5/8/3P4/8/8 w - - 0 1",
+        ["d3d4", "c5d4"],
+        "Find a pawn push that makes Black take your last piece.",
+        "d4 puts your only pawn on the capture square. Black must take it and White wins.",
+      ],
+      [
+        "Walk into capture",
+        "8/8/8/8/2p5/8/3K4/8 w - - 0 1",
+        ["d2d3", "c4d3"],
+        "White has just a king. Offer it to the black pawn.",
+        "Kd3 wins because a king may move into capture. Black has exactly one legal reply.",
+      ],
+    ];
+    let mode = 0,
+      fen = start,
+      moves = [],
+      state,
+      selected = "",
+      flipped = false,
+      busy = false,
+      level = 3,
+      human = "white",
+      lesson = 0,
+      practiceStart = 0;
+    const names = ["Position lab", "Opening school", "Bot arena"],
+      desc = [
+        "Compare candidate moves and test your own continuation.",
+        "Practice openings and forced-capture traps one move at a time.",
+        "Choose your opponent and play a full game of giveaway.",
+      ];
+    const glyph = {
+      pawn: "♟",
+      king: "♚",
+      queen: "♛",
+      rook: "♜",
+      bishop: "♝",
+      knight: "♞",
+    };
+    async function request(path, extra = {}) {
+      let r = await fetch(path, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ fen, moves, ...extra }),
+      });
+      if (!r.ok) {
+        const detail = await r.json().catch(() => ({}));
+        throw Error(detail.error || "Request failed. Please retry.");
+      }
+      return r.json();
+    }
+    async function run(fn) {
+      if (busy) return;
+      busy = true;
+      $("msg").textContent = "";
+      try {
+        await fn();
+      } catch (e) {
+        $("msg").textContent = e.message;
+      } finally {
+        busy = false;
+        remember();
+      }
+    }
+    const slots = {};
+    const storageKey = "giveaway-studio.session.v1";
+    function remember() {
+      if (!state) return;
+      slots[mode] = {
+        fen,
+        moves: [...moves],
+        flipped,
+        human,
+        level,
+        lesson,
+        practiceStart,
+      };
+      try {
+        localStorage.setItem(storageKey, JSON.stringify({ mode, slots }));
+      } catch {}
+    }
+    async function switchBoard(i, saved = slots[i]) {
+      const f = saved?.fen || (i === 1 ? lessons[lesson][1] : start);
+      const history = saved?.moves || [];
+      const next = await request("/state", { fen: f, moves: history });
+      mode = i;
+      fen = f;
+      moves = [...history];
+      state = next;
+      selected = "";
+      if (i === 1) lesson = saved?.lesson ?? lesson;
+      if (i === 2) {
+        human = saved?.human ?? human;
+        level = saved?.level ?? level;
+        practiceStart = saved?.practiceStart ?? 0;
+      }
+      flipped = saved?.flipped ?? (i === 2 && human === "black");
+      panel();
+      draw();
+      remember();
+      if (i === 2) await bot();
+    }
+    async function restore() {
+      let saved;
+      try {
+        saved = JSON.parse(localStorage.getItem(storageKey));
+      } catch {}
+      if (saved && [0, 1, 2].includes(saved.mode) && saved.slots) {
+        Object.assign(slots, saved.slots);
+        try {
+          await switchBoard(saved.mode);
+          return;
+        } catch (e) {
+          if (state) throw e;
+        }
+      }
+      await switchBoard(0, { fen: start, moves: [] });
+    }
+    async function reset(f = start) {
+      const next = await request("/state", { fen: f, moves: [] });
+      fen = f;
+      moves = [];
+      state = next;
+      selected = "";
+      draw();
+    }
+    async function move(u) {
+      const next = await request("/state", { moves: [...moves, u] });
+      moves.push(u);
+      state = next;
+      selected = "";
+      draw();
+    }
+    function readRootTurn() {
+      return fen.split(/\s+/)[1] === "b" ? "black" : "white";
+    }
+    function draw() {
+      $("board").replaceChildren();
+      $("promo").replaceChildren();
+      let files = "abcdefgh",
+        ranks = "87654321";
+      if (flipped) {
+        files = "hgfedcba";
+        ranks = "12345678";
+      }
+      for (const r of ranks)
+        for (const f of files) {
+          const sq = f + r,
+            p = state.board[sq],
+            b = document.createElement("button");
+          b.className =
+            "sq " +
+            ((f.charCodeAt(0) - 97 + Number(r)) % 2 ? "dark " : "") +
+            (p?.color || "") +
+            (moves.at(-1)?.match(/../g)?.slice(0, 2).includes(sq)
+              ? " last"
+              : "") +
+            (sq === selected ? " selected" : "") +
+            (selected && state.legal.some((m) => m.startsWith(selected + sq))
+              ? " target"
+              : "");
+          b.setAttribute(
+            "aria-label",
+            sq + " " + (p ? p.color + " " + p.role : "empty"),
+          );
+          b.innerHTML =
+            '<span class="glyph">' +
+            (p ? glyph[p.role] : "") +
+            "</span><small>" +
+            sq +
+            "</small>";
+          b.onclick = () => run(() => square(sq));
+          $("board").append(b);
+        }
+      $("status").textContent =
+        state.result ||
+        (state.turn === "white" ? "White" : "Black") + " to move";
+      $("history").textContent = state.log.join(" · ") || "Starting position";
+      $("undo").disabled =
+        !moves.length ||
+        mode === 1 ||
+        (mode === 2 &&
+          moves.length <=
+            practiceStart +
+              (readRootTurn() !== human && practiceStart === 0 ? 1 : 0));
+      if ($("current")) $("current").value = state.fen;
+      if (mode === 0 && $("lines") && $("lines").dataset.fen !== state.fen)
+        $("lines").replaceChildren();
+      if (mode === 0 && $("hint")) {
+        $("hint").disabled = Boolean(state.result);
+        $("practice").disabled = Boolean(state.result);
+      }
+      if (state.mustCapture) $("status").textContent += " · Capture required";
+      if (mode === 1 && moves.length === lessons[lesson][2].length)
+        $("task").textContent = lessons[lesson][4];
+    }
+    async function square(sq) {
+      if (
+        state.result ||
+        (mode === 2 && state.turn !== human) ||
+        (mode === 1 && moves.length === lessons[lesson][2].length)
+      )
+        return;
+      const options = selected
+        ? state.legal.filter((u) => u.startsWith(selected + sq))
+        : [];
+      if (options.length > 1) {
+        $("promo").replaceChildren();
+        for (const u of options) {
+          let b = document.createElement("button");
+          b.textContent =
+            "Promote to " +
+            { q: "queen", r: "rook", b: "bishop", n: "knight", k: "king" }[
+              u[4]
+            ];
+          b.onclick = () => run(() => play(u));
+          $("promo").append(b);
+        }
+        return;
+      }
+      if (options.length) return play(options[0]);
+      selected = state.legal.some((u) => u.startsWith(sq)) ? sq : "";
+      draw();
+    }
+    async function bot() {
+      if (!state.result && state.turn !== human) {
+        $("msg").textContent = "Opponent is thinking…";
+        await move((await request("/bot", { level })).best);
+        $("msg").textContent = "";
+      }
+    }
+    async function play(u) {
+      const l = lessons[lesson];
+      if (mode === 1 && u !== l[2][moves.length]) {
+        $("msg").textContent = "Try another move. " + l[3];
+        return;
+      }
+      if (mode === 1) {
+        const path = l[2].slice(0, Math.min(moves.length + 2, l[2].length));
+        const next = await request("/state", { moves: path });
+        moves = path;
+        state = next;
+        selected = "";
+        draw();
+        return;
+      }
+      await move(u);
+      if (mode === 2) await bot();
+    }
+    function panel() {
+      $("title").textContent = names[mode];
+      $("subtitle").textContent = desc[mode];
+      [...$("tabs").children].forEach((b, i) =>
+        b.setAttribute("aria-pressed", mode === i),
+      );
+      if (mode === 0) {
+        $("panel").innerHTML =
+          '<h2>Analyze a position</h2><label for="fen">Starting FEN</label><input id="fen" spellcheck="false"><div class="row"><button id="load">Load FEN</button><button id="fresh">Starting board</button></div><button class="primary" id="hint">Find best moves</button> <button id="practice">Play this position</button><div id="lines" aria-live="polite"></div><details><summary>Current FEN</summary><input id="current" readonly aria-label="Current FEN"></details>';
+        $("fen").value = fen;
+        $("current").onfocus = () => $("current").select();
+        $("current").parentElement.ontoggle = () =>
+          ($("current").value = state.fen);
+        $("practice").onclick = () =>
+          run(async () => {
+            await switchBoard(2, {
+              fen,
+              moves,
+              practiceStart: moves.length,
+              human: state.turn,
+              level,
+              flipped: state.turn === "black",
+            });
+          });
+        $("load").onclick = () => run(() => reset($("fen").value.trim()));
+        $("fresh").onclick = () =>
+          run(async () => {
+            await reset();
+            $("fen").value = start;
+          });
+        $("hint").onclick = () =>
+          run(async () => {
+            if (state.result) return;
+            $("msg").textContent = "Searching three candidate lines…";
+            const a = await request("/hint");
+            $("msg").textContent =
+              "Scores favor the side to move when positive. # indicates a forced finish.";
+            $("lines").replaceChildren();
+            $("lines").dataset.fen = state.fen;
+            for (const l of a.lines) {
+              const d = document.createElement("div");
+              d.className = "line";
+              d.textContent = l.score + " · " + l.line + " · depth " + l.depth;
+              const playButton = document.createElement("button");
+              playButton.textContent = "Play " + l.uci;
+              playButton.onclick = () => run(() => move(l.uci));
+              d.append(" ", playButton);
+              $("lines").append(d);
+            }
+          });
+      }
+      if (mode === 1) {
+        $("panel").innerHTML =
+          '<h2>Guided studies</h2><label for="study">Lesson</label><select id="study"></select><p id="task"></p><button id="clue">Show next move</button> <button id="again">Restart</button><p><a href="https://antichess.onrender.com/watkins/" target="_blank" rel="noopener">Explore the Watkins opening tree ↗</a></p>';
+        lessons.forEach((l) => $("study").add(new Option(l[0])));
+        $("study").selectedIndex = lesson;
+        $("task").textContent = lessons[lesson][3];
+        $("study").onchange = () =>
+          run(async () => {
+            const chosen = $("study").selectedIndex;
+            await switchBoard(1, {
+              lesson: chosen,
+              fen: lessons[chosen][1],
+              moves: [],
+            });
+          });
+        $("clue").onclick = () =>
+          ($("msg").textContent =
+            lessons[lesson][2][moves.length] || lessons[lesson][4]);
+        $("again").onclick = () =>
+          run(async () => {
+            await reset(lessons[lesson][1]);
+            panel();
+          });
+      }
+      if (mode === 2) {
+        $("panel").innerHTML =
+          '<h2>Choose an opponent</h2><label for="level">Playing strength</label><select id="level"></select><label for="side">Your pieces</label><select id="side"><option>white</option><option>black</option></select><div class="row"><button class="primary" id="newgame">Start game</button><button id="retry">Resume game</button><button id="review">Analyze this game</button></div><p>Fairy-Stockfish plays the strongest level at full skill with a 2.3-second search per move.</p>';
+        [
+          "Beginner",
+          "Casual",
+          "Club",
+          "Advanced",
+          "Expert",
+          "Full engine",
+        ].forEach((s) => $("level").add(new Option(s)));
+        $("level").selectedIndex = level;
+        $("side").value = human;
+        $("review").onclick = () =>
+          run(() => switchBoard(0, { fen, moves, flipped }));
+        $("level").onchange = () => {
+          level = $("level").selectedIndex;
+          remember();
+        };
+        $("newgame").onclick = () =>
+          run(async () => {
+            level = $("level").selectedIndex;
+            human = $("side").value;
+            flipped = human === "black";
+            await reset();
+            practiceStart = 0;
+            draw();
+            await bot();
+          });
+        $("retry").onclick = () => run(bot);
+      }
+    }
+    names.forEach((n, i) => {
+      let b = document.createElement("button");
+      b.textContent = n;
+      b.onclick = () =>
+        run(async () => {
+          if (mode === i) return;
+          await switchBoard(i);
+        });
+      $("tabs").append(b);
+    });
+    $("flip").onclick = () => {
+      if (state) {
+        flipped = !flipped;
+        draw();
+        remember();
+      }
+    };
+    $("undo").onclick = () =>
+      run(async () => {
+        const previous = moves.slice(
+          0,
+          Math.max(
+            mode === 2 ? practiceStart : 0,
+            moves.length - (mode === 2 && state.turn === human ? 2 : 1),
+          ),
+        );
+        state = await request("/state", { moves: previous });
+        moves = previous;
+        selected = "";
+        draw();
+        if (mode === 2) await bot();
+      });
+    run(restore);
+  </script>
+</html>

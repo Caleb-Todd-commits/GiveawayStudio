@@ -15,5 +15,5 @@ aws s3 cp "$tmp/function.zip" "s3://$bucket/$key"
 aws s3 cp index.html "s3://$bucket/index.html"
 aws cloudformation deploy --stack-name giveaway-studio --template-file stack.yml --parameter-overrides Assets="$bucket" Bundle="$key" --no-fail-on-empty-changeset
 url=$(aws cloudformation describe-stacks --stack-name giveaway-studio --query 'Stacks[0].Outputs[0].OutputValue' --output text)
-curl -fsS --retry 3 "$url/state" -H 'Content-Type: application/json' -d '{}' >/dev/null
+node smoke.mjs "$url"
 echo "Open $url"
