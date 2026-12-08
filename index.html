@@ -432,6 +432,13 @@
       panel();
       draw();
       remember();
+      if (
+        i === 3 &&
+        savedAccount &&
+        !archive.loading &&
+        Date.now() - archive.time > 300000
+      )
+        void loadArchive(savedAccount);
       if (i === 2) await bot();
     }
     async function restore() {
@@ -1031,9 +1038,207 @@
       }
       if (game.problems.length) await showProblem(0);
     }
+    // Only the public username is remembered. Games stay in memory for this session.
+    const accountKey = "giveaway-studio.lichess";
+    let savedAccount = "";
+    try {
+      savedAccount = localStorage.getItem(accountKey) || "";
+    } catch {}
+    const archive = {
+      user: "",
+      games: [],
+      time: 0,
+      loading: false,
+      more: false,
+      message: "",
+      retryAt: 0,
+      request: 0,
+    };
+    function renderArchive() {
+      if (!$("archiveList")) return;
+      $("archiveMessage").textContent = archive.message;
+      $("olderGames").hidden = !archive.more;
+      $("olderGames").disabled = archive.loading;
+      $("syncGames").disabled = archive.loading;
+      $("forgetPlayer").hidden = !savedAccount && !archive.user;
+      const list = $("archiveList");
+      list.replaceChildren();
+      for (const game of archive.games) {
+        const date = new Date(game.createdAt).toLocaleDateString();
+        const names = ["white", "black"].map(
+          (side) =>
+            game.players[side]?.user?.name ||
+            (game.players[side]?.aiLevel ? "Computer" : "Anonymous"),
+        );
+        const result = game.winner
+          ? game.winner + " won"
+          : ["draw", "stalemate"].includes(game.status)
+            ? "draw"
+            : game.status;
+        const item = button(
+          names.join(" vs ") + " · " + date + " · " + result,
+          () =>
+            run(async () => {
+              const imported = await request("/import", {
+                pgn: game.pgn,
+                moves: [],
+              });
+              const side =
+                game.players.black?.user?.name?.toLowerCase() ===
+                archive.user.toLowerCase()
+                  ? "black"
+                  : "white";
+              await openReview(imported, side);
+            }),
+        );
+        list.append(item);
+      }
+    }
+    async function loadArchive(user, older = false) {
+      user = user.trim();
+      if (archive.loading) return;
+      if (!/^[a-z0-9_-]{2,30}$/i.test(user)) {
+        archive.message =
+          "Enter a Lichess username, such as the name on your profile.";
+        renderArchive();
+        return;
+      }
+      if (Date.now() < archive.retryAt) {
+        archive.message =
+          "Lichess requested a pause. Try again in " +
+          Math.ceil((archive.retryAt - Date.now()) / 1000) +
+          " seconds.";
+        renderArchive();
+        return;
+      }
+      if (user.toLowerCase() !== archive.user.toLowerCase()) {
+        archive.games = [];
+        archive.more = false;
+        archive.time = 0;
+      }
+      archive.user = user;
+      archive.loading = true;
+      archive.message = "Loading finished antichess games…";
+      renderArchive();
+      const serial = ++archive.request;
+      try {
+        const url = new URL(
+          "https://lichess.org/api/games/user/" + encodeURIComponent(user),
+        );
+        url.search = new URLSearchParams({
+          perfType: "antichess",
+          max: "10",
+          finished: "true",
+          ongoing: "false",
+          pgnInJson: "true",
+          clocks: "false",
+          evals: "false",
+        });
+        if (older && archive.games.length)
+          url.searchParams.set(
+            "until",
+            String(archive.games.at(-1).createdAt - 1),
+          );
+        const response = await fetch(url, {
+          headers: { Accept: "application/x-ndjson" },
+          credentials: "omit",
+          signal: AbortSignal.timeout(20000),
+        });
+        if (serial !== archive.request) return;
+        if (response.status === 429) {
+          archive.retryAt =
+            Date.now() +
+            Math.max(60, Number(response.headers.get("Retry-After")) || 60) *
+              1000;
+          throw Error(
+            "Lichess is rate-limiting requests. Wait at least a minute before refreshing.",
+          );
+        }
+        if (response.status === 404)
+          throw Error(
+            "Lichess could not return this player’s archive. Check the username or import a PGN below.",
+          );
+        if (!response.ok)
+          throw Error(
+            "Lichess could not load the archive. Try again or import a PGN.",
+          );
+        const body = (await response.text()).trim();
+        if (serial !== archive.request) return;
+        const records = body
+          ? body
+              .split(/\r?\n/)
+              .filter((s) => s.trim())
+              .map((s) => JSON.parse(s))
+          : [];
+        const available = records.filter(
+          (g) =>
+            g.variant === "antichess" &&
+            !["created", "started", "aborted"].includes(g.status) &&
+            g.players &&
+            g.pgn &&
+            Number.isFinite(g.createdAt),
+        );
+        const all = older ? [...archive.games, ...available] : available;
+        archive.games = [...new Map(all.map((g) => [g.id, g])).values()];
+        archive.more =
+          records.length === 10 &&
+          available.length > 0 &&
+          (!older || all.length === archive.games.length);
+        archive.time = Date.now();
+        savedAccount = user;
+        try {
+          localStorage.setItem(accountKey, user);
+        } catch {}
+        archive.message = archive.games.length
+          ? "Choose a game to review your side."
+          : "No finished antichess games found.";
+      } catch (e) {
+        if (serial === archive.request)
+          archive.message =
+            e instanceof SyntaxError
+              ? "Lichess returned an unreadable archive. Try again or import a PGN."
+              : e.message;
+      } finally {
+        if (serial === archive.request) {
+          archive.loading = false;
+          renderArchive();
+        }
+      }
+    }
+    function historyPanel() {
+      const el = $("linkedHistory");
+      el.innerHTML =
+        '<label for="lichessName">Lichess username</label><input id="lichessName" autocomplete="off" spellcheck="false"><div class="row"><button id="syncGames">Load recent games</button><button id="forgetPlayer">Forget player</button></div><p id="archiveMessage" role="status"></p><div id="archiveList"></div><button id="olderGames">Load older games</button><details><summary>Chess.com Giveaway games</summary><p>Open your Chess.com Variants history and paste a compatible two-player antichess PGN below. Automatic sync is available for Lichess.</p><a href="https://www.chess.com/variants" target="_blank" rel="noopener">Open Chess.com Variants</a></details>';
+      $("lichessName").value = archive.user || savedAccount;
+      $("syncGames").onclick = () => loadArchive($("lichessName").value);
+      $("lichessName").onkeydown = (e) => {
+        if (e.key === "Enter") $("syncGames").click();
+      };
+      $("olderGames").onclick = () => loadArchive(archive.user, true);
+      $("forgetPlayer").onclick = () => {
+        archive.request++;
+        Object.assign(archive, {
+          user: "",
+          games: [],
+          time: 0,
+          more: false,
+          loading: false,
+          message: "",
+        });
+        savedAccount = "";
+        try {
+          localStorage.removeItem(accountKey);
+        } catch {}
+        $("lichessName").value = "";
+        renderArchive();
+      };
+      renderArchive();
+    }
+
     function reviewPanel() {
       $("panel").innerHTML =
-        '<h2>Game review</h2><label for="pgn">Import an antichess PGN</label><textarea id="pgn" placeholder="Paste a game from Lichess"></textarea><button id="importGame">Load game</button><div id="reviewBody"></div>';
+        '<h2>Game review</h2><section id="linkedHistory"></section><hr><label for="pgn">Import an antichess PGN</label><textarea id="pgn" placeholder="Paste a game from Lichess"></textarea><button id="importGame">Load game</button><div id="reviewBody"></div>';
+      historyPanel();
       $("importGame").onclick = () =>
         run(async () => {
           const g = await request("/import", { pgn: $("pgn").value });
